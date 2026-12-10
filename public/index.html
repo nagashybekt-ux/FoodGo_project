@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FoodGo — доставка еды</title><link rel="stylesheet" href="style.css"></head>
+<body><header><a class="logo" href="index.html">FoodGo 🍔</a><nav><a href="#menu">Меню</a><a href="#orders">Мои заказы</a><a href="dish-form.html">Добавить блюдо</a><a href="login.html" id="authLink">Войти</a><a href="#" id="logoutLink" style="display:none" onclick="logout()">Выйти</a></nav></header>
+<main class="container"><section class="hero"><div><span class="badge">Доставка от 25 минут</span><h1>Вкусная еда прямо к вашей двери</h1><p>Пицца, роллы, бургеры и десерты из любимых ресторанов Алматы.</p><a class="btn" href="#menu">Выбрать еду</a></div><div class="hero-pics"><img src="images/1.svg" alt="Пицца"><img src="images/5.svg" alt="Бургер"><img src="images/3.svg" alt="Роллы"></div></section>
+<section id="menu"><div class="row"><h2>Наше меню</h2><span class="muted">Свежие блюда от наших ресторанов</span></div><div id="restaurants" class="filters"></div><div id="dishes" class="grid"><p>Загрузка меню...</p></div></section>
+<section id="cart" class="panel" style="margin-top:30px"><div class="row"><h2>Корзина</h2><button class="secondary" onclick="clearCart()">Очистить</button></div><div id="cartItems" class="empty">Корзина пока пуста</div><div class="row"><strong>Итого: <span id="total">0 ₸</span></strong></div><label for="address">Адрес доставки</label><input id="address" placeholder="Например, Алматы, ул. Абая, 10"><button onclick="checkout()">Оформить заказ</button><div id="cartMessage"></div></section>
+<section id="orders" style="margin-top:35px"><h2>Мои заказы</h2><div id="ordersList" class="panel">Войдите, чтобы увидеть свои заказы.</div></section></main>
+<script src="app.js"></script><script>
+let allDishes=[], restaurants=[], cart=[], selectedRestaurant=null;
+const dishBox=document.getElementById('dishes');
+async function init(){
+ const user=localStorage.getItem('foodgo_user');
+ if(user){document.getElementById('authLink').style.display='none';document.getElementById('logoutLink').style.display='inline'}
+ try{
+  [restaurants,allDishes]=await Promise.all([request('/restaurants'),request('/dishes')]);
+  const bar=document.getElementById('restaurants');
+  bar.innerHTML='<button class="secondary" onclick="filterRestaurant(null)">Все рестораны</button>'+restaurants.map(r=>`<button class="secondary" onclick="filterRestaurant(${r.id})">${r.name}</button>`).join('');
+  renderDishes();renderCart();loadOrders();
+ }catch(e){dishBox.innerHTML='<p class="empty">'+e.message+'</p>'}
+}
+// Сначала ищем своё фото images/номер.jpg, если его нет, берём рисунок
+function nextPhoto(img,id){
+ if(img.src.endsWith('.jpg')){img.src='images/'+id+'.svg'}
+ else{img.onerror=null;img.src='images/default.svg'}
+}
+function filterRestaurant(id){selectedRestaurant=id;renderDishes()}
+function renderDishes(){
+ const list=selectedRestaurant?allDishes.filter(d=>d.restaurant_id===selectedRestaurant):allDishes;
+ dishBox.innerHTML=list.map(d=>`<article class="card"><img class="photo" src="images/${d.id}.jpg" alt="${d.name}" onerror="nextPhoto(this,${d.id})"><p class="muted small">${d.restaurant_name}</p><h3>${d.name}</h3><p class="muted">${d.description||''}</p><div class="row"><span class="price">${money(d.price)}</span><button onclick="addToCart(${d.id})">В корзину</button></div></article>`).join('')||'<p class="empty">Блюд пока нет.</p>';
+}
+function addToCart(id){
+ const d=allDishes.find(x=>x.id===id);
+ if(cart.length && cart[0].restaurant_id!==d.restaurant_id){alert('Для одного заказа выберите блюда из одного ресторана. Очистите корзину, чтобы выбрать другой.');return}
+ const item=cart.find(x=>x.id===id);if(item)item.quantity++;else cart.push({...d,quantity:1});
+ renderCart();
+}
+function clearCart(){cart=[];renderCart()}
+function renderCart(){
+ const box=document.getElementById('cartItems');
+ box.innerHTML=cart.length?cart.map(i=>`<div class="cart-line"><span>${i.name} × ${i.quantity}</span><span>${money(i.price*i.quantity)} <button class="secondary" onclick="changeQty(${i.id},-1)">−</button> <button class="secondary" onclick="changeQty(${i.id},1)">+</button></span></div>`).join(''):'Корзина пока пуста';
+ document.getElementById('total').textContent=money(cart.reduce((s,i)=>s+i.price*i.quantity,0));
+}
+function changeQty(id,n){const i=cart.find(x=>x.id===id);i.quantity+=n;if(i.quantity<=0)cart=cart.filter(x=>x.id!==id);renderCart()}
+async function checkout(){
+ const msg=document.getElementById('cartMessage');msg.textContent='';
+ if(!token()){showMessage(msg,'Для оформления заказа сначала войдите в аккаунт.',true);return}
+ if(!cart.length){showMessage(msg,'Добавьте блюда в корзину.',true);return}
+ try{
+  const result=await request('/orders',{method:'POST',body:JSON.stringify({restaurant_id:cart[0].restaurant_id,items:cart.map(i=>({id:i.id,quantity:i.quantity})),address:document.getElementById('address').value})});
+  showMessage(msg,result.message);clearCart();loadOrders();
+ }catch(e){showMessage(msg,e.message,true)}
+}
+async function loadOrders(){
+ const box=document.getElementById('ordersList');
+ if(!token()){box.textContent='Войдите, чтобы увидеть свои заказы.';return}
+ try{
+  const orders=await request('/orders');
+  box.innerHTML=orders.length?orders.map(o=>`<div class="order"><div class="row"><strong>Заказ №${o.id} · ${o.restaurant_name}</strong><span class="status">${o.status}</span></div><p class="muted small">${new Date(o.created_at).toLocaleString('ru-RU')} · ${o.address}</p><p>${o.items.map(i=>`${i.name} × ${i.quantity}`).join(', ')}</p><strong>${money(o.total)}</strong></div>`).join(''):'У вас пока нет заказов.';
+ }catch(e){box.textContent=e.message}
+}
+init();
+</script></body></html>
